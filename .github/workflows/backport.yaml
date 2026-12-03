@@ -4,13 +4,13 @@ on:
   workflow_call:
 
 jobs:
-  branches:
+  check_labels:
     runs-on: ubuntu-latest
     outputs:
-      branches: ${{ steps.backport_branches.outputs.result }}
+      has_backport_labels: ${{ steps.backport_labels.outputs.result }}
     steps:
       - name: Check for backport labels
-        id: backport_branches
+        id: backport_labels
         uses: actions/github-script@v9
         with:
           script: |
@@ -23,24 +23,16 @@ jobs:
             const labels = issue.labels.map(label => label.name);
             console.log(`Labels: ${labels}`);
 
-            const branches = labels.filter(label => label.startsWith('backport '))
-              .map(label => label.substr(9));
-            console.log(`Branches: ${branches}`);
-
-            return branches
+            return labels.some(label => label.startsWith('backport '));
 
   backport:
     runs-on: ubuntu-latest
-    needs: branches
-    if: ${{ needs.branches.outputs.branches != '[]' && needs.branches.outputs.branches != '' }}
-    strategy:
-      matrix:
-        branch: ${{ fromJson(needs.branches.outputs.branches) }}
+    needs: check_labels
+    if: ${{ needs.check_labels.outputs.has_backport_labels == 'true' }}
     steps:
       - name: checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.branch }}
           fetch-depth: 0
 
       - name: Get Token
@@ -55,3 +47,4 @@ jobs:
         with:
           github_token: ${{ steps.get_workflow_token.outputs.token }}
           pull_title: '${pull_title} [Backport ${target_branch}]'
+          comment_style: summary
