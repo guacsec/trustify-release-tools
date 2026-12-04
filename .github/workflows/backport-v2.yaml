@@ -1,0 +1,106 @@
+name: Backport
+
+on:
+  workflow_call:
+    inputs:
+      source_branch:
+        description: Only backport pull requests merged into this caller branch
+        type: string
+        default: main
+      receiver_workflow_path:
+        description: Expected caller-side unprivileged receiver workflow path
+        type: string
+        default: .github/workflows/pr-closed.yaml
+      ignored_bot_user_id:
+        description: Ignore retry commands from this bot user ID (0 disables)
+        type: number
+        default: 0
+    secrets:
+      TRUSTIFICATION_BOT_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  request:
+    if: >
+      (
+        github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success'
+      ) || (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        startsWith(github.event.comment.body, '/backport')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.resolve.outputs.number }}
+      branches: ${{ steps.resolve.outputs.branches }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # github.* identifies the caller; job.workflow_* identifies THIS
+          # reusable workflow. Load its validator from the same immutable SHA.
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: release-tools
+          persist-credentials: false
+      - name: Validate the source PR and target branches
+        id: resolve
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          RECEIVER_WORKFLOW_PATH: ${{ inputs.receiver_workflow_path }}
+          IGNORED_BOT_USER_ID: ${{ inputs.ignored_bot_user_id }}
+        with:
+          script: |
+            const { resolveBackport } = require('./release-tools/.github/scripts/backport-request.cjs');
+            const request = await resolveBackport({
+              github, context,
+              sourceBranch: process.env.SOURCE_BRANCH,
+              receiverWorkflowPath: process.env.RECEIVER_WORKFLOW_PATH,
+              ignoredBotUserId: Number(process.env.IGNORED_BOT_USER_ID),
+            });
+            core.setOutput('number', request?.number ?? '');
+            core.setOutput('branches', request?.branches.join(' ') ?? '');
+            if (!request) core.info('No eligible merged-source backport request.');
+
+  backport:
+    needs: request
+    if: needs.request.outputs.number != ''
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency:
+      group: backport-${{ github.repository }}-${{ needs.request.outputs.number }}
+      cancel-in-progress: false
+    steps:
+      # This job is the only place that can access the existing bot credential.
+      - name: Get bot token
+        id: bot
+        uses: peter-murray/workflow-application-token-action@dad2b81e50ce3edeb5f3b7ffbd79f731368bd668 # v5
+        with:
+          application_id: ${{ vars.TRUSTIFICATION_BOT_ID }}
+          application_private_key: ${{ secrets.TRUSTIFICATION_BOT_KEY }}
+          revoke_token: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # This checkout is the caller repository at its trusted workflow SHA,
+          # NOT the shared-workflow SHA and never the PR's source head SHA.
+          ref: ${{ github.workflow_sha }}
+          token: ${{ steps.bot.outputs.token }}
+          fetch-depth: 0
+      # Only manipulate commits as data. Do not install, build, or run PR code.
+      - name: Create backport pull requests
+        uses: korthout/backport-action@ad272ff24e4a8593bf18a951a154ae6af93b26b8 # v5
+        with:
+          github_token: ${{ steps.bot.outputs.token }}
+          source_pr_number: ${{ needs.request.outputs.number }}
+          target_branches: ${{ needs.request.outputs.branches }}
+          # Do not re-read mutable labels after target validation.
+          label_pattern: ""
+          pull_title: "${pull_title} [Backport ${target_branch}]"
