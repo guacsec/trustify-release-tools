@@ -15,28 +15,22 @@ You can find our reusable GitHub Workflows in [./.github/workflows](./.github/wo
 
 ## Reusable Actions
 
-### [backport](./.github/workflows/backport.yaml)
+### [backport v2](./.github/workflows/backport-v2.yaml)
 
-Allows backporting changes of a PR into another branch. Requires the `backport/branch_name` label to be set to the PR.
+Backport merged PRs using `backport <branch>` labels, an unprivileged
+`pull_request` receiver, and a trusted `workflow_run` continuation. Validation,
+tests, and credential handling are centralized here; product repositories only
+keep thin event shims.
 
-To use it, Opt-in adding this action to your repository:
+See [installation, inputs, trust model, and migration](./docs/backport-v2.md),
+including an adoption example for `trustify`.
 
-```yaml
-name: PR Closed
+### Legacy backport
 
-on:
-  pull_request_target:
-    branches:
-      - main
-    types:
-      - closed
+The [original workflow](./.github/workflows/backport.yaml) remains unchanged
+during migration. Existing callers must opt into v2 explicitly. Its old interface
+is retained for compatibility, not recommended for new installations.
 
-jobs:
-  backport_job:
-    permissions:
-      pull-requests: write
-      contents: write
-    if: github.event.pull_request.merged == true
-    secrets: inherit
-    uses: guacsec/release-tools/.github/workflows/backport.yaml@main
-```
+The legacy workflow expects the old PR/issue event context and matching
+`backport <branch>` labels. Keeping it available does not fix event-policy blocks
+in old callers; migrate those callers to the v2 shims described above.

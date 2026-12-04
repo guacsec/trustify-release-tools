@@ -1,0 +1,19 @@
+name: PR Closed
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - closed
+
+# This receiver is allowed to run for forks, but is not trusted to authorize
+# backports. The default-branch continuation revalidates everything via the API.
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout, secrets, artifacts, caches, or PR-controlled executable code.
+      - run: echo 'Backport eligibility will be checked by the trusted workflow.'
