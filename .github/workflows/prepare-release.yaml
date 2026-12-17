@@ -39,9 +39,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PERMISSION=$(gh api "repos/${{ github.repository }}/collaborators/${{ github.actor }}/permission" --jq '.permission')
-          if [[ "$PERMISSION" != "admin" && "$PERMISSION" != "maintain" ]]; then
-            echo "::error::Only maintainers can trigger this workflow. Your permission level: $PERMISSION"
+          # The legacy `.permission` field maps the "maintain" role to "write", so check the
+          # granular flag instead. It is also true for admins and custom roles based on maintain.
+          RESPONSE=$(gh api "repos/${{ github.repository }}/collaborators/${{ github.actor }}/permission")
+          if [[ "$(jq -r '.user.permissions.maintain' <<< "$RESPONSE")" != "true" ]]; then
+            echo "::error::Only maintainers can trigger this workflow. Your role: $(jq -r '.role_name' <<< "$RESPONSE")"
             exit 1
           fi
 
